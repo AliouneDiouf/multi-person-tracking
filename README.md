@@ -6,7 +6,7 @@
 
 *Persons 3 and 14 cross behind the post and keep their numbers.*
 
-**On the MOT17 training videos, it makes about half as many identity switches as ByteTrack with its default settings (326 against 635), from the same detections.** [See the results and their limits](#results-on-mot17).
+**On the MOT17 training videos, it makes less than half as many identity switches as ByteTrack with its default settings (296 against 635), from the same detections.** [See the results and their limits](#results-on-mot17).
 
 ## The problem
 
@@ -35,6 +35,7 @@ flowchart LR
 | **Prediction and detection are fused** | The Kalman filter weights each one by its own doubt. If the detection is missing, the prediction goes on alone |
 | **Position and appearance are fused** | The cost of a match is 70 % box overlap (IoU) and 30 % difference in clothing colors |
 | **Everyone is matched at once** | The Hungarian algorithm finds the cheapest split for the whole group, instead of letting each person take the closest box |
+| **The camera motion is removed** (option) | Optical flow on the background gives the shift, rotation and zoom between two images. The predictions are moved the same way. This idea comes from [BoT-SORT](https://arxiv.org/abs/2206.14651) |
 | **Weak detections are used too** | They never create a new person, but they help to keep someone who is half hidden. This idea comes from [ByteTrack](https://arxiv.org/abs/2110.06864) |
 
 ## Install
@@ -73,7 +74,7 @@ wget https://raw.githubusercontent.com/opencv/opencv/4.x/samples/data/vtest.avi
 python track_video.py vtest.avi
 ```
 
-The result is saved in `tracked.mp4`. Detections are cached, so later runs are fast. Use `--no-appearance` to see what the colors bring, and `--model` to try another YOLO model.
+The result is saved in `tracked.mp4`. Detections are cached, so later runs are fast. Use `--no-appearance` to see what the colors bring, and `--model` to try another YOLO model. If the camera moves, add `--moving-camera`.
 
 **4. The evaluation on MOT17.** Download `MOT17.zip` (5.5 GB) from [MOTChallenge](https://motchallenge.net/data/MOT17/). The program extracts what it needs.
 
@@ -88,7 +89,7 @@ Use `--only 09` to try a single video first. A GPU is recommended for `yolo11m`.
 ```python
 from tracker import Tracker
 
-tracker = Tracker()
+tracker = Tracker()      # Tracker(use_camera=True) if the camera moves
 for image, boxes, scores in my_detections:      # boxes: x1, y1, x2, y2 in pixels
     for person in tracker.update(image, boxes, scores):
         print(person.number, person.box)
@@ -102,11 +103,12 @@ Seven videos, 5,316 images, scored with [TrackEval](https://github.com/JonathonL
 
 | Method | HOTA | DetA | AssA | IDF1 | MOTA | ID switches |
 |---|---|---|---|---|---|---|
-| **This tracker** | **45.8** | **41.4** | **51.2** | **55.6** | **44.7** | **326** |
+| **This tracker + camera motion** | **46.3** | **41.8** | **51.5** | **56.0** | **45.2** | **296** |
+| This tracker | 45.8 | 41.4 | 51.2 | 55.6 | 44.7 | 326 |
 | This tracker, position only | 45.0 | 41.3 | 49.4 | 54.4 | 44.5 | 392 |
 | ByteTrack | 43.1 | 41.1 | 45.6 | 51.6 | 44.1 | 635 |
 
-**With YOLO11n**
+**With YOLO11n** (without the camera motion correction, not measured yet)
 
 | Method | HOTA | DetA | AssA | IDF1 | MOTA | ID switches |
 |---|---|---|---|---|---|---|
@@ -117,27 +119,28 @@ Seven videos, 5,316 images, scored with [TrackEval](https://github.com/JonathonL
 What they show:
 
 - The lead over ByteTrack holds with both detectors.
+- Correcting the camera motion helps where the camera moves: on videos 05, 10, 11 and 13, switches go from 208 to 166. The largest gain is on video 10, from 93 to 57. On the three videos with a fixed camera it brings nothing, and even costs 12 switches on video 02, so it is an option to turn on when needed.
 - Clothing colors help with YOLO11m, but bring nothing to HOTA with YOLO11n.
 - Detection is a clear limit (DetA around 40). YOLO is used as it is, without training on MOT17.
 
 How to read them:
 
-- These are the **training** videos, because the identities of the test videos are not public. Nothing was trained on them, and the settings of the tracker were chosen on another video.
+- These are the **training** videos, because the identities of the test videos are not public. Nothing was trained on them, and the settings of the tracker were chosen on another video. The camera correction was added after seeing the first results, and kept because it helped here.
 - ByteTrack is the Ultralytics version with its **default settings**. It could do better once tuned.
 - They cannot be compared with the MOTChallenge leaderboard, which uses other videos and often stronger detectors.
 
 <details>
-<summary>This tracker with YOLO11m, video by video</summary>
+<summary>With YOLO11m, video by video: without and with the camera correction</summary>
 
-| Video | HOTA | DetA | AssA | IDF1 | MOTA | ID switches |
-|---|---|---|---|---|---|---|
-| MOT17-02 | 36.0 | 32.0 | 41.2 | 42.9 | 35.5 | 66 |
-| MOT17-04 | 48.8 | 40.9 | 58.4 | 58.0 | 44.2 | 24 |
-| MOT17-05 | 43.5 | 45.0 | 42.4 | 58.9 | 46.8 | 73 |
-| MOT17-09 | 49.0 | 54.3 | 44.4 | 58.2 | 57.0 | 28 |
-| MOT17-10 | 43.2 | 46.1 | 40.7 | 56.2 | 51.6 | 93 |
-| MOT17-11 | 52.4 | 50.1 | 55.1 | 59.4 | 47.3 | 17 |
-| MOT17-13 | 42.6 | 37.3 | 49.0 | 56.9 | 44.8 | 25 |
+| Video | Camera | HOTA | AssA | IDF1 | ID switches |
+|---|---|---|---|---|---|
+| MOT17-02 | fixed | 36.0 → 35.1 | 41.2 → 38.7 | 42.9 → 41.9 | 66 → 78 |
+| MOT17-04 | fixed | 48.8 → 48.8 | 58.4 → 58.4 | 58.0 → 58.0 | 24 → 24 |
+| MOT17-05 | moving | 43.5 → 44.9 | 42.4 → 44.7 | 58.9 → 60.8 | 73 → 67 |
+| MOT17-09 | fixed | 49.0 → 48.5 | 44.4 → 43.5 | 58.2 → 57.5 | 28 → 28 |
+| MOT17-10 | moving | 43.2 → 46.5 | 40.7 → 45.7 | 56.2 → 59.1 | 93 → 57 |
+| MOT17-11 | moving | 52.4 → 52.0 | 55.1 → 54.0 | 59.4 → 58.2 | 17 → 16 |
+| MOT17-13 | moving | 42.6 → 44.0 | 49.0 → 51.0 | 56.9 → 58.9 | 25 → 26 |
 
 </details>
 
@@ -147,13 +150,13 @@ In simulation, over 200 random scenes, 178 have no identity error at all. Most o
 
 - The settings were chosen on one video at 10 images per second. Another frame rate may need another `MAX_MISSES`.
 - People dressed alike can still be swapped when they cross.
-- The motion of the camera is not compensated. Half of the identity switches come from two videos filmed with a moving camera (05 and 10).
+- The camera correction assumes that the background moves as one flat image. A nearby wall and a distant building do not move alike, so it stays approximate.
 - Someone who leaves for more than 30 frames gets a new number.
 
 ## Next steps
 
 - [x] Evaluation on MOT17: HOTA, IDF1, comparison with ByteTrack on the same detections
-- [ ] Compensation for a moving camera
+- [x] Compensation for a moving camera
 - [ ] Stronger appearance features than color histograms
 
 ## Credits and license

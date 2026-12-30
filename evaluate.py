@@ -68,8 +68,8 @@ def detect(sequence, model_name, size, cache):
     return np.load(path)["d"]
 
 
-def run_ours(sequence, detections, length, use_appearance):
-    tracker, rows = Tracker(use_appearance), []
+def run_ours(sequence, detections, length, use_appearance, use_camera=False):
+    tracker, rows = Tracker(use_appearance, use_camera), []
     for k in range(1, length + 1):
         d = detections[detections[:, 0] == k]
         image = cv2.imread(str(sequence / "img1" / f"{k:06d}.jpg"))
@@ -131,7 +131,8 @@ def main():
     sequences = find_sequences(folder, a.only)
     lengths = [int(info(s)["seqLength"]) for s in sequences]
     work, cache = Path("mot17_results"), Path("mot17_detections")
-    methods = {"ours": lambda *x: run_ours(*x, True), "ours, position only": lambda *x: run_ours(*x, False),
+    methods = {"ours": lambda *x: run_ours(*x, True), "ours + camera": lambda *x: run_ours(*x, True, True),
+               "ours, position only": lambda *x: run_ours(*x, False),
                "ByteTrack": run_bytetrack}
     shutil.rmtree(work, ignore_errors=True)
     for s, n in zip(sequences, lengths):
@@ -145,9 +146,12 @@ def main():
                     f.write(f"{k},{i},{x1 + 1:.2f},{y1 + 1:.2f},{x2 - x1:.2f},{y2 - y1:.2f},1,-1,-1,-1\n")
     print("Computing the scores...", flush=True)
     r = score(sequences, lengths, work, list(methods))
+    videos = []
+    for s in sequences:
+        videos += [(f"{s.name.removesuffix('-FRCNN')}, {m}", r[m][s.name]) for m in ("ours", "ours + camera")]
     text = [f"# MOT17 training videos, {Path(a.model).stem} at {a.size} pixels", "",
-            table("Method", [(m, r[m]["COMBINED_SEQ"]) for m in methods]), "", "## Our tracker, video by video", "",
-            table("Video", [(s.name.removesuffix("-FRCNN"), r["ours"][s.name]) for s in sequences]), "",
+            table("Method", [(m, r[m]["COMBINED_SEQ"]) for m in methods]), "", "## Video by video", "",
+            table("Video", videos), "",
             "All methods receive the same detections. For all columns but the last, higher is better."]
     (work / "results.md").write_text("\n".join(text) + "\n", encoding="utf-8")
     print("\n" + "\n".join(text) + f"\n\nSaved in {work / 'results.md'}")

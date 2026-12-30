@@ -43,6 +43,38 @@ def appearance(image, b):
     return cv2.normalize(hist, None, 1, 0, cv2.NORM_L1)
 
 
+class CameraMotion:
+    """Measures how the background moved between two images: shift, rotation and zoom."""
+
+    def __init__(self):
+        self.previous = None
+
+    def measure(self, image, boxes):
+        scale = 640 / image.shape[1]
+        gray = cv2.cvtColor(cv2.resize(image, None, fx=scale, fy=scale), cv2.COLOR_BGR2GRAY)
+        previous, self.previous = self.previous, (gray, boxes)
+        still = np.eye(2, 3)
+        if previous is None:
+            return still
+        # Points of the background only: people move by themselves
+        mask = np.full(previous[0].shape, 255, np.uint8)
+        for x1, y1, x2, y2 in (np.asarray(previous[1]).reshape(-1, 4) * scale).astype(int):
+            mask[max(0, y1):max(0, y2), max(0, x1):max(0, x2)] = 0
+        points = cv2.goodFeaturesToTrack(previous[0], 400, 0.01, 8, mask=mask)
+        if points is None:
+            return still
+        moved, ok, _ = cv2.calcOpticalFlowPyrLK(previous[0], gray, points, None)
+        ok = ok.ravel() == 1
+        if ok.sum() < 20:
+            return still
+        # RANSAC keeps the motion shared by most points and ignores the others
+        A, agree = cv2.estimateAffinePartial2D(points[ok], moved[ok], ransacReprojThreshold=1.5)
+        if A is None or agree.mean() < 0.3:
+            return still
+        A[:, 2] /= scale
+        return A
+
+
 class Person:
     def __init__(self, number, box, colors):
         self.number, self.colors = number, colors
@@ -61,6 +93,15 @@ class Person:
         Q = np.diag([h / 40, h / 40, h / 40, h / 40, h / 120, h / 120]) ** 2
         self.x, self.P = F @ self.x, F @ self.P @ F.T + Q
 
+    def follow_camera(self, A):
+        """Moves the prediction and its doubt the way the background moved."""
+        zoom = np.sqrt(np.linalg.det(A[:, :2]))
+        M = np.zeros((6, 6))
+        M[:2, :2] = M[4:, 4:] = A[:, :2]
+        M[2, 2] = M[3, 3] = zoom
+        self.x, self.P = M @ self.x, M @ self.P @ M.T
+        self.x[:2] += A[:, 2]
+
     def correct(self, box, colors=None):
         """Fuses the prediction and the detection, each weighted by its own doubt."""
         R = np.eye(4) * (self.x[3] / 20) ** 2
@@ -73,8 +114,10 @@ class Person:
 
 
 class Tracker:
-    def __init__(self, use_appearance=True):
+    def __init__(self, use_appearance=True, use_camera=False):
         self.people, self.next_number, self.use_appearance = [], 1, use_appearance
+        self.camera = CameraMotion() if use_camera else None      # worth using when the camera moves
+        self.motion = np.eye(2, 3)      # last motion of the background
 
     def cost(self, p, box, colors):
         """How unlikely it is that this detection is this person: position, then colors."""
@@ -102,6 +145,10 @@ class Tracker:
         """Processes one frame and returns the people visible in it."""
         for p in self.people:
             p.predict()
+        if self.camera:
+            self.motion = self.camera.measure(image, boxes)
+            for p in self.people:
+                p.follow_camera(self.motion)
         sure = [(b, appearance(image, b)) for b, s in zip(boxes, scores) if s >= SURE]
         weak = [(b, None) for b, s in zip(boxes, scores) if WEAK <= s < SURE]
         known = [p for p in self.people if p.hits >= MIN_HITS]
