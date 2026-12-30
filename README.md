@@ -6,7 +6,7 @@
 
 *Persons 3 and 14 cross behind the post and keep their numbers.*
 
-> **Work in progress.** The tracker runs on real videos. Its evaluation on the MOT17 benchmark (HOTA, IDF1) is the next step, so there is no accuracy claim here yet.
+**On the MOT17 training videos, it makes about half as many identity switches as ByteTrack with its default settings (326 against 635), from the same detections.** [See the results and their limits](#results-on-mot17).
 
 ## The problem
 
@@ -50,7 +50,7 @@ pip install -r requirements.txt
 
 ## Run
 
-The project is built in three steps, from the simplest to the complete tracker.
+The project is built in four steps, from the simplest to the complete tracker.
 
 **1. One person, one dimension.** The person is hidden for 3 seconds: watch the doubt grow, then shrink.
 
@@ -75,6 +75,14 @@ python track_video.py vtest.avi
 
 The result is saved in `tracked.mp4`. Detections are cached, so later runs are fast. Use `--no-appearance` to see what the colors bring, and `--model` to try another YOLO model.
 
+**4. The evaluation on MOT17.** Download `MOT17.zip` (5.5 GB) from [MOTChallenge](https://motchallenge.net/data/MOT17/). The program extracts what it needs.
+
+```bash
+python evaluate.py path/to/MOT17.zip --model yolo11m.pt
+```
+
+Use `--only 09` to try a single video first. A GPU is recommended for `yolo11m`.
+
 ## Use it in your own code
 
 ```python
@@ -86,28 +94,71 @@ for image, boxes, scores in my_detections:      # boxes: x1, y1, x2, y2 in pixel
         print(person.number, person.box)
 ```
 
-## Results so far
+## Results on MOT17
 
-In simulation, over 200 random scenes, 178 have no identity error at all. Most of the others are swaps at the crossing: when two people are at the same place, the position alone cannot tell them apart. This is why the video version also uses clothing colors.
+Seven videos, 5,316 images, scored with [TrackEval](https://github.com/JonathonLuiten/TrackEval). Within each table, every method receives exactly the same detections. HOTA is the overall score, DetA measures the detection and AssA the identities. Higher is better, except for the switches.
 
-On real videos, nothing has been measured against a ground truth yet.
+**With YOLO11m**
+
+| Method | HOTA | DetA | AssA | IDF1 | MOTA | ID switches |
+|---|---|---|---|---|---|---|
+| **This tracker** | **45.8** | **41.4** | **51.2** | **55.6** | **44.7** | **326** |
+| This tracker, position only | 45.0 | 41.3 | 49.4 | 54.4 | 44.5 | 392 |
+| ByteTrack | 43.1 | 41.1 | 45.6 | 51.6 | 44.1 | 635 |
+
+**With YOLO11n**
+
+| Method | HOTA | DetA | AssA | IDF1 | MOTA | ID switches |
+|---|---|---|---|---|---|---|
+| This tracker | 42.3 | **38.8** | 46.7 | 51.1 | **42.6** | **341** |
+| This tracker, position only | **42.4** | **38.8** | **46.8** | **51.3** | **42.6** | 363 |
+| ByteTrack | 40.9 | 38.4 | 44.0 | 48.9 | 42.4 | 594 |
+
+What they show:
+
+- The lead over ByteTrack holds with both detectors.
+- Clothing colors help with YOLO11m, but bring nothing to HOTA with YOLO11n.
+- Detection is a clear limit (DetA around 40). YOLO is used as it is, without training on MOT17.
+
+How to read them:
+
+- These are the **training** videos, because the identities of the test videos are not public. Nothing was trained on them, and the settings of the tracker were chosen on another video.
+- ByteTrack is the Ultralytics version with its **default settings**. It could do better once tuned.
+- They cannot be compared with the MOTChallenge leaderboard, which uses other videos and often stronger detectors.
+
+<details>
+<summary>This tracker with YOLO11m, video by video</summary>
+
+| Video | HOTA | DetA | AssA | IDF1 | MOTA | ID switches |
+|---|---|---|---|---|---|---|
+| MOT17-02 | 36.0 | 32.0 | 41.2 | 42.9 | 35.5 | 66 |
+| MOT17-04 | 48.8 | 40.9 | 58.4 | 58.0 | 44.2 | 24 |
+| MOT17-05 | 43.5 | 45.0 | 42.4 | 58.9 | 46.8 | 73 |
+| MOT17-09 | 49.0 | 54.3 | 44.4 | 58.2 | 57.0 | 28 |
+| MOT17-10 | 43.2 | 46.1 | 40.7 | 56.2 | 51.6 | 93 |
+| MOT17-11 | 52.4 | 50.1 | 55.1 | 59.4 | 47.3 | 17 |
+| MOT17-13 | 42.6 | 37.3 | 49.0 | 56.9 | 44.8 | 25 |
+
+</details>
+
+In simulation, over 200 random scenes, 178 have no identity error at all. Most of the others are swaps at the crossing.
 
 ## Limits
 
 - The settings were chosen on one video at 10 images per second. Another frame rate may need another `MAX_MISSES`.
 - People dressed alike can still be swapped when they cross.
-- The camera must not move: there is no compensation for its motion.
+- The motion of the camera is not compensated. Half of the identity switches come from two videos filmed with a moving camera (05 and 10).
 - Someone who leaves for more than 30 frames gets a new number.
 
 ## Next steps
 
-- [ ] Evaluation on MOT17: HOTA, IDF1, comparison with ByteTrack on the same detections
+- [x] Evaluation on MOT17: HOTA, IDF1, comparison with ByteTrack on the same detections
 - [ ] Compensation for a moving camera
 - [ ] Stronger appearance features than color histograms
 
 ## Credits and license
 
-The demo video is `vtest.avi`, from the [OpenCV samples](https://github.com/opencv/opencv/tree/4.x/samples/data). Detection uses [Ultralytics YOLO11](https://github.com/ultralytics/ultralytics), so this project is released under [AGPL-3.0](LICENSE).
+The demo video is `vtest.avi`, from the [OpenCV samples](https://github.com/opencv/opencv/tree/4.x/samples/data). The evaluation uses the [MOT17](https://motchallenge.net/data/MOT17/) dataset, which is not included here. Detection uses [Ultralytics YOLO11](https://github.com/ultralytics/ultralytics), so this project is released under [AGPL-3.0](LICENSE).
 
 ## Author
 

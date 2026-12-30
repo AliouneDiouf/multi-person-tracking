@@ -6,3 +6,6 @@ __pycache__/
 /*.mp4
 /*.png
 /MOT17*/
+MOT17_data/
+mot17_results/
+mot17_detections/

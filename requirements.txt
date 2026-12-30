@@ -3,3 +3,6 @@ scipy
 matplotlib
 opencv-python
 ultralytics
+trackeval==1.3.0
+lap
+pyyaml
