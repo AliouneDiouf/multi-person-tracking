@@ -1,0 +1,8 @@
+__pycache__/
+.venv/
+*.npz
+*.pt
+*.avi
+/*.mp4
+/*.png
+/MOT17*/
